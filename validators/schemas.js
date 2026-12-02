@@ -216,7 +216,9 @@ const beliTiket = z.object({
   waktu_kunjungan: z
     .string({ error: 'Waktu kunjungan wajib diisi.' })
     .regex(/^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/, 'Waktu kunjungan harus berformat HH:mm.'),
-  kategori_pengunjung: z.enum(['Lokal', 'Turis'], { error: 'Kategori pengunjung harus Lokal atau Turis.' }),
+  // Kategori (Lokal/Turis) ditentukan SERVER dari jenis pengguna (kode negara
+  // nomor telepon). Nilai dari client lama boleh dikirim tetapi diabaikan.
+  kategori_pengunjung: z.enum(['Lokal', 'Turis'], { error: 'Kategori pengunjung harus Lokal atau Turis.' }).optional(),
   // 1 pengguna = 1 tiket = 1 tanggal kunjungan. Field lama boleh dikirim
   // client lama, tetapi hanya bernilai 1 (jumlah ditentukan server).
   jumlah_tiket: z.coerce

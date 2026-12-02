@@ -10,16 +10,18 @@ describe('POST /api/auth/register', () => {
     const res = await request(app).post('/api/auth/register').send({
       nama_lengkap: 'Budi Santoso',
       email: 'Budi@Example.com',
-      nomor_telepon: '0812-3456-7890',
+      nomor_telepon: '+62 812-3456-7890',
       kata_sandi: 'Rahasia123',
       role: 'admin', // harus diabaikan
+      jenis_pengguna: 'TURIS', // dari client: harus diabaikan
     });
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ success: true, data: { email: 'budi@example.com', role: 'pengunjung' } });
+    expect(res.body).toMatchObject({ success: true, data: { email: 'budi@example.com', role: 'pengunjung', jenis_pengguna: 'LOKAL' } });
     expect(JSON.stringify(res.body)).not.toMatch(/kata_sandi|Rahasia123/);
-    const [row] = await query("SELECT role, nomor_telepon, kata_sandi FROM users WHERE email = 'budi@example.com'");
+    const [row] = await query("SELECT role, nomor_telepon, jenis_pengguna, kata_sandi FROM users WHERE email = 'budi@example.com'");
     expect(row.role).toBe('pengunjung');
-    expect(row.nomor_telepon).toBe('081234567890');
+    expect(row.nomor_telepon).toBe('+6281234567890'); // dinormalisasi E.164
+    expect(row.jenis_pengguna).toBe('LOKAL');
     expect(row.kata_sandi).toMatch(/^\$2[aby]\$/);
   });
 
@@ -27,7 +29,7 @@ describe('POST /api/auth/register', () => {
     const res = await request(app).post('/api/auth/register').send({
       nama_lengkap: 'Budi Lagi',
       email: 'budi@example.com',
-      nomor_telepon: '081234567891',
+      nomor_telepon: '+6281234567891',
       kata_sandi: 'Rahasia123',
     });
     expect(res.status).toBe(409);
@@ -41,6 +43,69 @@ describe('POST /api/auth/register', () => {
     expect(Object.keys(res.body.error.fields)).toEqual(
       expect.arrayContaining(['nama_lengkap', 'email', 'nomor_telepon', 'kata_sandi']),
     );
+  });
+});
+
+describe('klasifikasi LOKAL/TURIS otomatis dari kode negara (server)', () => {
+  const daftar = (email, nomor) =>
+    request(app).post('/api/auth/register').send({ nama_lengkap: 'Pengguna Uji', email, nomor_telepon: nomor, kata_sandi: 'Rahasia123' });
+
+  test.each([
+    ['+628123456789', 'LOKAL', '+628123456789'],
+    ['+60123456789', 'TURIS', '+60123456789'], // Malaysia
+    ['+6591234567', 'TURIS', '+6591234567'], // Singapura
+    ['+447123456789', 'TURIS', '+447123456789'], // Inggris
+    ['+61 412 345 678', 'TURIS', '+61412345678'], // Australia (dinormalisasi)
+    ['00628123456780', 'LOKAL', '+628123456780'], // awalan 00 -> +
+  ])('nomor %s -> %s', async (nomor, jenis, tersimpan) => {
+    const email = `u${Math.random().toString(36).slice(2, 8)}@example.com`;
+    const res = await daftar(email, nomor);
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ jenis_pengguna: jenis, role: 'pengunjung', nomor_telepon: tersimpan });
+  });
+
+  test.each([
+    ['081234567890', /kode negara/], // tanpa kode negara
+    ['+44712345678', /tidak valid untuk kode negara \+44/], // panjang salah
+    ['+62812', /tidak valid untuk kode negara \+62/],
+    ['+999123456789', /Kode negara .*tidak dikenali|tidak valid/],
+    ['+62abc12345678', /hanya boleh berisi angka/],
+  ])('nomor tidak valid %s ditolak (tidak dianggap turis)', async (nomor, pesan) => {
+    const res = await daftar(`x${Math.random().toString(36).slice(2, 8)}@example.com`, nomor);
+    expect(res.status).toBe(400);
+    expect(res.body.error.fields.nomor_telepon).toMatch(pesan);
+  });
+
+  test('ganti nomor -> klasifikasi ikut berubah; role tetap; tiket/riwayat tetap milik user', async () => {
+    await daftar('pindah@example.com', '+628123450099');
+    const token = await login(app, 'pindah@example.com', 'Rahasia123');
+    const auth = { Authorization: `Bearer ${token}` };
+    const [{ id }] = await query("SELECT id FROM users WHERE email = 'pindah@example.com'");
+    await query(
+      `INSERT INTO tiket (user_id, kode_tiket, nama_pengunjung, tanggal_kunjungan, waktu_kunjungan, kategori_pengunjung,
+                          jumlah_tiket, total_harga, status_pembayaran, status_tiket)
+       VALUES (?, 'KH-PINDAH-1', 'Pindah', '2026-12-01', '09:00:00', 'Lokal', 1, 5000, 'Berhasil', 'Aktif')`,
+      [id],
+    );
+    const tidakValid = await request(app).put('/api/users/me').set(auth).send({ nomor_telepon: '0812999' });
+    expect(tidakValid.status).toBe(400);
+    const ubah = await request(app).put('/api/users/me').set(auth).send({ nomor_telepon: '+60 12-345 6780' });
+    expect(ubah.status).toBe(200);
+    expect(ubah.body.data).toMatchObject({ nomor_telepon: '+60123456780', jenis_pengguna: 'TURIS', role: 'pengunjung' });
+    const me = await request(app).get('/api/auth/me').set(auth);
+    expect(me.body.data).toMatchObject({ jenis_pengguna: 'TURIS', role: 'pengunjung' });
+    // Tiket lama tetap milik user (kepemilikan berdasarkan id, bukan nomor).
+    const [{ n }] = await query("SELECT COUNT(*) n FROM tiket WHERE user_id = ? AND kode_tiket = 'KH-PINDAH-1'", [id]);
+    expect(n).toBe(1);
+    // Login dengan nomor baru.
+    const viaNomor = await request(app).post('/api/auth/login').send({ identifier: '+60123456780', kata_sandi: 'Rahasia123' });
+    expect(viaNomor.body.data.user).toMatchObject({ email: 'pindah@example.com', jenis_pengguna: 'TURIS' });
+  });
+
+  test('admin tetap admin (klasifikasi bukan role)', async () => {
+    await createUser({ email: 'adm-turis@example.com', role: 'admin', telepon: '+6591234560' });
+    const res = await request(app).post('/api/auth/login').send({ identifier: 'adm-turis@example.com', kata_sandi: PASSWORD });
+    expect(res.body.data.user).toMatchObject({ role: 'admin', jenis_pengguna: 'TURIS' });
   });
 });
 
@@ -58,10 +123,13 @@ describe('POST /api/auth/login', () => {
     expect(res.body.data.expires_in).toBe(3600);
   });
 
-  test('login dengan nomor telepon', async () => {
+  test('login dengan nomor telepon (akun lama 08… bisa masuk dengan 08… atau +62…; diklasifikasikan LOKAL)', async () => {
     const res = await request(app).post('/api/auth/login').send({ identifier: '0857-0000-1111', kata_sandi: PASSWORD });
     expect(res.status).toBe(200);
-    expect(res.body.data.user.email).toBe('sari@example.com');
+    expect(res.body.data.user).toMatchObject({ email: 'sari@example.com', jenis_pengguna: 'LOKAL' });
+    const intl = await request(app).post('/api/auth/login').send({ identifier: '+62 857 0000 1111', kata_sandi: PASSWORD });
+    expect(intl.status).toBe(200);
+    expect(intl.body.data.user.email).toBe('sari@example.com');
   });
 
   test('pesan gagal seragam untuk email tak dikenal & kata sandi salah', async () => {

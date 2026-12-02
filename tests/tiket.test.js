@@ -9,6 +9,7 @@ let budi;
 let ani;
 let admin;
 let budiId;
+let lina; // pengunjung LOKAL (+62) untuk skenario harga Lokal
 let gateway;
 
 const SELASA = '2026-12-01';
@@ -30,20 +31,23 @@ const status = (token, kode) => request(app).get(`/api/pesanan/${kode}/status`).
 const validasi = (qr, token = admin) => request(app).post('/api/admin/tiket/scan/validasi').set(as(token)).send({ qr });
 const konfirmasi = (qr, token = admin) => request(app).post('/api/admin/tiket/scan/konfirmasi').set(as(token)).send({ qr });
 
-async function pesanBaru(overrides) {
-  const res = await beli(budi, overrides);
+async function pesanBaru(overrides, token = budi) {
+  const res = await beli(token, overrides);
   expect(res.status).toBe(201);
   return res.body.data.kode_pesanan;
 }
 
 beforeAll(async () => {
   await resetDatabase();
-  budiId = await createUser({ email: 'budi@example.com', nama: 'Budi Santoso' });
+  // Budi = TURIS (nomor Malaysia); kategori tiket ditentukan server dari nomor.
+  budiId = await createUser({ email: 'budi@example.com', nama: 'Budi Santoso', telepon: '+60123456789' });
+  await createUser({ email: 'lina@example.com', nama: 'Lina', telepon: '+628123450001' });
   await createUser({ email: 'ani@example.com', nama: 'Ani' });
   await createUser({ email: 'admin@example.com', role: 'admin' });
   budi = await login(app, 'budi@example.com');
   ani = await login(app, 'ani@example.com');
   admin = await login(app, 'admin@example.com');
+  lina = await login(app, 'lina@example.com');
   gateway = await startFakeMidtrans();
 });
 afterAll(async () => {
@@ -285,15 +289,15 @@ describe('Midtrans: pembayaran, webhook, idempotensi', () => {
   });
 
   test('Virtual Account mulai Rp5.000 (Core API): nominal aplikasi = Midtrans = database', async () => {
-    const kode = await pesanBaru({ kategori_pengunjung: 'Lokal' }); // Rp5.000
+    const kode = await pesanBaru({}, lina); // pengunjung LOKAL: Rp5.000
     for (const [metode, bank] of [['bca_va', 'BCA'], ['bri_va', 'BRI'], ['permata_va', 'PERMATA']]) {
-      const res = await bayar(budi, kode, metode);
+      const res = await bayar(lina, kode, metode);
       expect(res.status).toBe(200);
       expect(res.body.data.total).toBe(5000);
       expect(res.body.data.pembayaran).toMatchObject({ jumlah: 5000, instruksi: { jenis: 'VA', bank } });
       expect(gateway.state.charges.at(-1).body.transaction_details.gross_amount).toBe(5000);
     }
-    const mandiri = await bayar(budi, kode, 'echannel');
+    const mandiri = await bayar(lina, kode, 'echannel');
     expect(mandiri.body.data.pembayaran.instruksi).toMatchObject({ jenis: 'BILL', bank: 'MANDIRI', biller_code: '70012', nomor: '990123456789' });
     const [row] = await query('SELECT jumlah FROM pembayaran WHERE invoice_number = ?', [mandiri.body.data.pembayaran.invoice_number]);
     expect(Number(row.jumlah)).toBe(5000);
@@ -475,11 +479,11 @@ describe('Midtrans: pemetaan status & signature', () => {
     const simpan = env.midtrans.metode;
     env.midtrans.metode = [...simpan, 'indomaret'];
     try {
-      const kode = await pesanBaru({ kategori_pengunjung: 'Lokal' }); // Rp5.000
-      const res = await bayar(budi, kode, 'indomaret');
+      const kode = await pesanBaru({}, lina); // pengunjung LOKAL: Rp5.000
+      const res = await bayar(lina, kode, 'indomaret');
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/minimal Rp10\.000/);
-      expect((await bayar(budi, kode, 'gopay')).status).toBe(200);
+      expect((await bayar(lina, kode, 'gopay')).status).toBe(200);
     } finally {
       env.midtrans.metode = simpan;
     }
@@ -877,5 +881,38 @@ describe('akses kunjungan (scan masuk) hanya di dalam jam kunjungan hari tersebu
     expect((await konfirmasi(t.tiket.qr)).body.data.hasil).toBe('CHECK_IN');
     pada(SABTU, '22:00:01');
     expect((await validasi(t.tiket.qr)).body.data.hasil).toBe('DI_LUAR_JAM_KUNJUNGAN');
+  });
+});
+
+
+describe('jenis pengguna LOKAL/TURIS dari kode negara nomor telepon (ditentukan server)', () => {
+  test('kategori tiket mengikuti jenis pengguna; kategori yang dikirim aplikasi DIABAIKAN', async () => {
+    pada(SELASA, '10:00:00');
+    // Budi (+60, TURIS) mencoba mengirim kategori Lokal -> tetap harga Turis.
+    const turis = await beli(budi, { tanggal_kunjungan: '2026-12-21', kategori_pengunjung: 'Lokal' });
+    expect(turis.status).toBe(201);
+    expect(turis.body.data).toMatchObject({ kategori_pengunjung: 'Turis', total: 15000 });
+    // Lina (+62, LOKAL) mengirim Turis -> tetap Lokal.
+    const lokal = await beli(lina, { tanggal_kunjungan: '2026-12-21', kategori_pengunjung: 'Turis' });
+    expect(lokal.body.data).toMatchObject({ kategori_pengunjung: 'Lokal', total: 5000 });
+    // Tanpa kategori sama sekali juga bisa (aplikasi baru tidak memilih).
+    const { kategori_pengunjung: _abaikan, ...tanpa } = pesanan({ tanggal_kunjungan: '2026-12-22' });
+    const res = await request(app).post('/api/tiket/beli').set(as(lina)).send(tanpa);
+    expect(res.body.data.kategori_pengunjung).toBe('Lokal');
+  });
+
+  test('akun lama tanpa klasifikasi: nomor 08… -> LOKAL saat membeli; nomor tidak valid -> diminta melengkapi', async () => {
+    pada(SELASA, '10:00:00');
+    const lamaId = await createUser({ email: 'lama@example.com', nama: 'Akun Lama', telepon: '081299990000' });
+    expect((await query('SELECT jenis_pengguna FROM users WHERE id = ?', [lamaId]))[0].jenis_pengguna).toBeNull();
+    const lama = await login(app, 'lama@example.com');
+    expect((await query('SELECT jenis_pengguna FROM users WHERE id = ?', [lamaId]))[0].jenis_pengguna).toBe('LOKAL');
+    expect((await beli(lama, { tanggal_kunjungan: '2026-12-23' })).body.data.kategori_pengunjung).toBe('Lokal');
+
+    await createUser({ email: 'rusak@example.com', nama: 'Nomor Rusak', telepon: '12345' });
+    const rusak = await login(app, 'rusak@example.com');
+    const res = await beli(rusak, { tanggal_kunjungan: '2026-12-23' });
+    expect(res.status).toBe(422);
+    expect(res.body.error.code).toBe('NOMOR_TELEPON_DIPERLUKAN');
   });
 });

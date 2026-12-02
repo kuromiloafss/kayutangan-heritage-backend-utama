@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const telepon = require('../utils/telepon');
 
 /** String wajib, di-trim, dengan pesan berbahasa Indonesia. */
 const teks = (label, { min = 1, max = 255 } = {}) =>
@@ -75,10 +76,17 @@ const email = z
   .regex(emailRegex, 'Format email tidak valid.')
   .refine((value) => !typoDomains.includes(value.split('@')[1]), 'Email sepertinya salah ketik. Maksudnya gmail.com?');
 
-const nomorTelepon = z
-  .string({ error: 'Nomor telepon wajib diisi.' })
-  .transform((value) => value.replace(/[\s-]/g, ''))
-  .pipe(z.string().regex(/^\+?[0-9]{9,15}$/, 'Nomor telepon tidak valid.'));
+// Nomor internasional berkode negara, divalidasi libphonenumber (utils/telepon).
+// Hasil: format E.164 (mis. +628123456789). Klasifikasi LOKAL/TURIS ditentukan
+// server dari nomor ini — nilai jenis dari client tidak pernah dipercaya.
+const nomorTelepon = z.string({ error: 'Nomor telepon wajib diisi.' }).transform((value, ctx) => {
+  const hasil = telepon.analisis(value);
+  if (!hasil.ok) {
+    ctx.addIssue({ code: 'custom', message: hasil.pesan });
+    return z.NEVER;
+  }
+  return hasil.nomor;
+});
 
 // Sama dengan aturan Flutter (Validators.newPassword): min 8, huruf + angka.
 // Maks 72 byte karena batas bcrypt.

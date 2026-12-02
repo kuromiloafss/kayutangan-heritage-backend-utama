@@ -16,6 +16,8 @@ function toUserDto(user) {
     email: user.email,
     nomor_telepon: user.nomor_telepon,
     role: user.role,
+    // LOKAL / TURIS dari kode negara nomor telepon (bukan role akses).
+    jenis_pengguna: user.jenis_pengguna ?? null,
   };
 }
 
@@ -41,6 +43,8 @@ exports.login = async (req, res) => {
   if (user.status_akun === 'Nonaktif') {
     throw AppError.forbidden('Akun Anda dinonaktifkan. Hubungi pengelola.');
   }
+  // Akun lama yang belum terklasifikasi diklasifikasikan saat login.
+  user.jenis_pengguna = await userModel.pastikanJenisPengguna(user);
   const token = signAccessToken(user);
   return ok(
     res,

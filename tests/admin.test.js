@@ -21,7 +21,7 @@ const PNG = Buffer.from(
 beforeAll(async () => {
   await resetDatabase();
   adminId = await createUser({ email: 'admin@example.com', role: 'admin' });
-  visitorId = await createUser({ email: 'visitor@example.com' });
+  visitorId = await createUser({ email: 'visitor@example.com', telepon: '+6281200000001' });
   admin = await login(app, 'admin@example.com');
   visitor = await login(app, 'visitor@example.com');
 });
@@ -215,7 +215,7 @@ describe('kelola pengguna (hanya akun admin, difilter server)', () => {
         await request(app).post('/api/admin/users').set(as(admin)).send({
           nama_lengkap: 'Coba Pengunjung',
           email: 'coba@example.com',
-          nomor_telepon: '081211112222',
+          nomor_telepon: '+6281211112222',
           kata_sandi: 'Rahasia123',
           role: 'pengunjung',
         })
@@ -227,7 +227,7 @@ describe('kelola pengguna (hanya akun admin, difilter server)', () => {
     const create = await request(app).post('/api/admin/users').set(as(admin)).send({
       nama_lengkap: 'Petugas Loket',
       email: 'petugas@example.com',
-      nomor_telepon: '081299998888',
+      nomor_telepon: '+6281299998888',
       kata_sandi: 'Petugas123',
       role: 'admin',
     });
@@ -256,7 +256,7 @@ describe('dashboard & pendapatan', () => {
     const hariIni = ticketing.jamBukaHariIni();
     const gateway = await ticketing.startFakeMidtrans();
     // 1 akun = 1 tiket per tanggal: transaksi kedua memakai akun lain.
-    await createUser({ email: 'visitor2@example.com' });
+    await createUser({ email: 'visitor2@example.com', telepon: '+6591234567' }); // TURIS (Singapura)
     const visitor2 = await login(app, 'visitor2@example.com');
     const body = (kategori, tgl = hariIni) => ({ nama_pengunjung: 'Visitor', tanggal_kunjungan: tgl, waktu_kunjungan: '10:00', kategori_pengunjung: kategori });
     try {

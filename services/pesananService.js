@@ -9,6 +9,8 @@ const logger = require('../utils/logger');
 const waktu = require('../utils/waktu');
 const pesananModel = require('../models/pesananModel');
 const tiketModel = require('../models/tiketModel');
+const userModel = require('../models/userModel');
+const telepon = require('../utils/telepon');
 const jadwalKunjungan = require('./jadwalKunjunganService');
 const tiketService = require('./tiketService');
 const dokuClient = require('./dokuClient');
@@ -78,7 +80,15 @@ async function buatPesanan(user, input) {
     throw new AppError(409, 'TIKET_SUDAH_ADA', `Kamu sudah memiliki tiket untuk tanggal ${input.tanggal_kunjungan}.`);
   }
 
-  const harga = tiketService.hargaSatuan(input.kategori_pengunjung);
+  // Kategori tiket (Lokal/Turis) ditentukan SERVER dari jenis pengguna
+  // (kode negara nomor telepon), bukan dari pilihan/aplikasi.
+  const jenis = await userModel.pastikanJenisPengguna(user);
+  if (!jenis) {
+    const message = 'Lengkapi nomor telepon berkode negara (mis. +62812xxxxxxx) di profil untuk membeli tiket.';
+    throw new AppError(422, 'NOMOR_TELEPON_DIPERLUKAN', message, { nomor_telepon: message });
+  }
+  const kategori = telepon.KATEGORI_TIKET[jenis];
+  const harga = tiketService.hargaSatuan(kategori);
   const subtotal = harga * JUMLAH_TIKET;
   const biaya = env.tiket.biayaLayanan;
   const sekarang = waktu.now();
@@ -102,7 +112,7 @@ async function buatPesanan(user, input) {
             total: subtotal + biaya,
             batas_bayar: batasBayar,
           },
-          [{ kategori_pengunjung: input.kategori_pengunjung, jumlah: JUMLAH_TIKET, harga_satuan: harga, subtotal }],
+          [{ kategori_pengunjung: kategori, jumlah: JUMLAH_TIKET, harga_satuan: harga, subtotal }],
         ),
       );
       return pesananModel.findByKode(kode);

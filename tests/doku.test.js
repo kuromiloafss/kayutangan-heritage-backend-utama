@@ -10,7 +10,7 @@ let doku;
 
 beforeAll(async () => {
   await resetDatabase();
-  await createUser({ email: 'budi@example.com', nama: 'Budi Santoso' });
+  await createUser({ email: 'budi@example.com', nama: 'Budi Santoso', telepon: '+60123456789' }); // TURIS
   budi = await login(app, 'budi@example.com');
   doku = await startFakeDoku();
   waktu.setNow(new Date('2026-12-01T10:00:00+07:00'));
