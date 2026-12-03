@@ -183,6 +183,19 @@ Notifikasi FCM: `data: {type: "payment", target_id: "<kode_tiket>"}` saat tiket 
 | GET/POST | `/admin/users` | Kelola Pengguna = **akun admin saja** (difilter server; akun pengunjung tidak ditampilkan/diubah dan tetap tersimpan). List `?q=&status_akun=&page=&limit=`; tambah `{nama_lengkap, email, nomor_telepon, kata_sandi}` (role selalu admin) |
 | PUT/DELETE | `/admin/users/:id` | hanya akun admin (lainnya 404); ubah `{nama_lengkap?, nomor_telepon?, status_akun?}`; hapus hanya akun tanpa tiket/ulasan; admin aktif terakhir dilindungi |
 
+## Deploy ke Railway + TiDB Cloud
+
+Konfigurasi build/start ada di `railway.json` (build `npm run build`, start `node dist/server.js`,
+healthcheck `GET /health`). Server listen di `0.0.0.0:$PORT` (PORT diberikan Railway).
+
+Variable Railway minimal: `NODE_ENV=production`, `JWT_SECRET`, `CORS_ORIGINS`, `TRUST_PROXY=true`,
+`DB_HOST`, `DB_PORT` (TiDB: `4000`), `DB_USER` (TiDB Serverless: `<prefix>.root`), `DB_PASSWORD`, `DB_NAME`.
+
+TiDB Cloud mewajibkan TLS. TLS aktif otomatis untuk host `*.tidbcloud.com` (atau set `DB_SSL=true`);
+TiDB Dedicated juga butuh `DB_SSL_CA`. Tanpa TLS, TiDB menolak koneksi dengan error 1105
+(`ER_UNKNOWN_ERROR` di mysql2). Saat start, error koneksi dicatat lengkap (code, errno, sqlState,
+pesan server) tanpa password. Migrasi di production: `npm run migrate:prod`.
+
 ## Keamanan
 
 - Secret hanya dari `.env` (tidak ada fallback hardcode). `JWT_SECRET` wajib ≥ 32 karakter — server menolak start bila kurang.

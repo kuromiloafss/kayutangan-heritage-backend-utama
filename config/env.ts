@@ -18,20 +18,43 @@ const toList = (value: string | undefined): string[] =>
 
 const nodeEnv = process.env.NODE_ENV || 'development';
 
+const dbHost = process.env.DB_HOST || 'localhost';
+
+// DB_SSL: "true" / "false". Kosong = otomatis aktif untuk host TiDB Cloud
+// (*.tidbcloud.com / *.tidb-cloud.com), karena TiDB Cloud mewajibkan TLS.
+const isTidbCloudHost = /\.(tidbcloud|tidb-cloud)\.com$/i.test(dbHost);
+const dbSslEnabled = (() => {
+  const raw = (process.env.DB_SSL || '').trim().toLowerCase();
+  if (['true', '1', 'yes', 'required'].includes(raw)) return true;
+  if (['false', '0', 'no', 'disabled'].includes(raw)) return false;
+  return isTidbCloudHost;
+})();
+
 const env = {
   nodeEnv,
   isProduction: nodeEnv === 'production',
   isTest: nodeEnv === 'test',
   port: toInt(process.env.PORT, 3000),
+  // Railway/container: harus listen di semua interface, bukan localhost.
+  host: process.env.HOST || '0.0.0.0',
   trustProxy: process.env.TRUST_PROXY === 'true',
 
   db: {
-    host: process.env.DB_HOST || 'localhost',
+    host: dbHost,
     port: toInt(process.env.DB_PORT, 3306),
     user: process.env.DB_USER || 'root',
     password: process.env.DB_PASSWORD || '',
     database: process.env.DB_NAME || 'kayutangan_heritage',
     connectionLimit: toInt(process.env.DB_CONNECTION_LIMIT, 10),
+    connectTimeoutMs: toInt(process.env.DB_CONNECT_TIMEOUT_MS, 10000),
+    // Percobaan koneksi saat start sebelum proses keluar (mencegah crash karena gangguan sesaat).
+    startupRetries: toInt(process.env.DB_STARTUP_RETRIES, 5),
+    isTidbCloudHost,
+    ssl: {
+      enabled: dbSslEnabled,
+      // PEM langsung atau path file CA (opsional; wajib untuk TiDB Dedicated).
+      ca: process.env.DB_SSL_CA || '',
+    },
   },
 
   jwt: {
@@ -156,6 +179,9 @@ function validateEnv(): void {
   }
   if (env.waktuPalsuMulai && Number.isNaN(Date.parse(env.waktuPalsuMulai))) {
     errors.push('WAKTU_PALSU_MULAI harus berformat ISO 8601.');
+  }
+  if (env.db.isTidbCloudHost && !env.db.ssl.enabled) {
+    errors.push('DB_SSL tidak boleh false untuk TiDB Cloud (TiDB Cloud mewajibkan TLS).');
   }
   if (errors.length > 0) {
     throw new Error(`Konfigurasi tidak valid:\n- ${errors.join('\n- ')}`);

@@ -9,6 +9,7 @@ import path from 'node:path';
 import mysql from 'mysql2/promise';
 import type { Connection, RowDataPacket } from 'mysql2/promise';
 import { env } from '../config/env';
+import { baseConnectionOptions, describeDbError } from '../config/dbOptions';
 import { PROJECT_ROOT } from '../utils/paths';
 
 export interface MigrateOptions {
@@ -22,13 +23,8 @@ const MIGRATIONS_DIR = path.join(PROJECT_ROOT, 'database', 'migrations');
 const BASELINE_FILE = path.join(PROJECT_ROOT, 'database', 'schema.sql');
 
 async function connect(database: string, { createIfMissing = false }: { createIfMissing?: boolean } = {}): Promise<Connection> {
-  const base = {
-    host: env.db.host,
-    port: env.db.port,
-    user: env.db.user,
-    password: env.db.password,
-    multipleStatements: true,
-  };
+  // Termasuk TLS (wajib untuk TiDB Cloud).
+  const base = { ...baseConnectionOptions(), multipleStatements: true };
   if (createIfMissing) {
     const admin = await mysql.createConnection(base);
     await admin.query(
@@ -101,8 +97,7 @@ if (require.main === module) {
   const args = process.argv.slice(2);
   const task = args.includes('--status') ? status() : runMigrations({ baseline: args.includes('--baseline') });
   task.catch((error: unknown) => {
-    const code = error !== null && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-    console.error(`Migrasi gagal: ${code} ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`Migrasi gagal: ${describeDbError(error)}`);
     process.exit(1);
   });
 }

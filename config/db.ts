@@ -4,6 +4,7 @@
 import mysql from 'mysql2/promise';
 import type { Pool, PoolConnection, ResultSetHeader } from 'mysql2/promise';
 import { env } from './env';
+import { baseConnectionOptions } from './dbOptions';
 
 /** Nilai yang boleh dikirim sebagai parameter query (placeholder `?`). */
 export type SqlValue = string | number | bigint | boolean | Date | Buffer | null;
@@ -21,13 +22,17 @@ export type DbConnection = PoolConnection;
 export type { ResultSetHeader };
 
 const pool: Pool = mysql.createPool({
-  host: env.db.host,
-  port: env.db.port,
-  user: env.db.user,
-  password: env.db.password,
+  // host/port/user/password + TLS (wajib untuk TiDB Cloud) + connectTimeout.
+  ...baseConnectionOptions(),
   database: env.db.database,
   connectionLimit: env.db.connectionLimit,
   waitForConnections: true,
+  // Koneksi idle ditutup sebelum diputus sepihak oleh server/proxy
+  // (TiDB Cloud memutus koneksi idle), keepalive TCP mencegah koneksi basi.
+  maxIdle: env.db.connectionLimit,
+  idleTimeout: 60000,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
   // DATE dikirim apa adanya (YYYY-MM-DD) agar tidak bergeser zona waktu.
   dateStrings: ['DATE'],
   // DECIMAL (total_harga, koordinat) dikirim sebagai number, bukan string.

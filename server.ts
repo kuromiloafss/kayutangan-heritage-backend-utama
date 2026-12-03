@@ -5,19 +5,42 @@ import { env, validateEnv } from './config/env';
 validateEnv();
 
 import { createApp } from './app';
-import { pool, sqlErrorCode } from './config/db';
+import { pool } from './config/db';
+import { describeDbError } from './config/dbOptions';
 import * as tiketService from './services/tiketService';
 import * as aiClient from './services/aiClient';
 import * as logger from './utils/logger';
 
 const MAINTENANCE_INTERVAL_MS = 60 * 1000;
 
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Cek koneksi DB saat start, dengan retry + backoff untuk gangguan sesaat. */
+async function connectDatabase(): Promise<void> {
+  const { host, port, database, ssl, startupRetries } = env.db;
+  // Hanya informasi non-rahasia (tanpa user/password).
+  logger.info(`Menghubungkan ke database ${database} di ${host}:${port} (TLS ${ssl.enabled ? 'aktif' : 'nonaktif'})...`);
+  if (env.isProduction && ['localhost', '127.0.0.1', '::1'].includes(host)) {
+    logger.warn('DB_HOST mengarah ke localhost di production. Pastikan DB_HOST sudah diisi.');
+  }
+  const attempts = Math.max(1, startupRetries);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await pool.query('SELECT 1');
+      logger.info(`Database ${database} terhubung.`);
+      return;
+    } catch (error) {
+      logger.error(`Gagal terhubung ke database ${database} (percobaan ${attempt}/${attempts}): ${describeDbError(error)}`);
+      if (attempt >= attempts) throw error;
+      await sleep(Math.min(2000 * 2 ** (attempt - 1), 15000));
+    }
+  }
+}
+
 async function start(): Promise<void> {
   try {
-    await pool.query('SELECT 1');
-    logger.info(`Database ${env.db.database} terhubung.`);
-  } catch (error) {
-    logger.error(`Gagal terhubung ke database ${env.db.database}: ${sqlErrorCode(error) || (error instanceof Error ? error.message : String(error))}`);
+    await connectDatabase();
+  } catch {
     process.exit(1);
   }
 
@@ -26,8 +49,8 @@ async function start(): Promise<void> {
   }
 
   const app = createApp();
-  const server = app.listen(env.port, () => {
-    logger.info(`Backend berjalan di http://localhost:${env.port} (${env.nodeEnv})`);
+  const server = app.listen(env.port, env.host, () => {
+    logger.info(`Backend berjalan di http://${env.host}:${env.port} (${env.nodeEnv})`);
   });
 
   // Batalkan pesanan yang melewati batas bayar & tandai tiket kadaluarsa.
