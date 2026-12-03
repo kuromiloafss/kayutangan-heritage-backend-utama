@@ -10,3 +10,4 @@ coverage/
 firebase-adminsdk*.json
 tests/.uploads/
 database/backups/
+dist/

@@ -15,18 +15,24 @@ cp .env.example .env          # isi JWT_SECRET, dll. (lihat komentar di file)
 npm install
 npm run migrate               # menerapkan database/migrations/*.sql ke DB_NAME
 npm run seed:admin            # membuat admin pertama dari ADMIN_SEED_* di .env
-npm run dev
+npm run dev                   # TypeScript langsung (tsx watch), tanpa build
 ```
+
+Backend ditulis dalam **TypeScript** (`strict`, modul CommonJS). Produksi: `npm run build`
+(hasil ke `dist/`, tidak di-commit) lalu `npm start` (`node dist/server.js`).
 
 | Perintah | Fungsi |
 |---|---|
+| `npm run typecheck` | Cek tipe seluruh source + test (`tsc --noEmit`) |
+| `npm run build` / `npm start` | Compile ke `dist/` / jalankan hasil build |
 | `npm run migrate:status` | Melihat migrasi yang sudah/belum dijalankan |
+| `npm run migrate:prod` | Migrasi memakai hasil build (`dist/scripts/migrate.js`) |
 | `npm test` | Test integrasi di database terpisah `kayutangan_heritage_test` (dibuat ulang otomatis) |
 
 ## Struktur
 
 ```
-app.js / server.js     instance Express (dapat diuji) / entry point + pemeliharaan status tiket tiap menit
+app.ts / server.ts     instance Express (dapat diuji) / entry point + pemeliharaan status tiket tiap menit
 config/                env (semua secret dari .env), pool database
 middleware/            auth (JWT + role), validate (zod), rateLimit, errorHandler
 validators/            skema request
@@ -35,7 +41,8 @@ controllers/           logika endpoint
 services/              tiket (harga, kode, status), aiClient, fcmService, uploadService, tokenService
 models/                query SQL (selalu parameterized)
 database/              schema.sql (baseline) + migrations/
-tests/                 Jest + supertest
+types/                 augmentasi tipe Express (req.user, req.validated, req.rawBody)
+tests/                 Jest (ts-jest) + supertest
 ```
 
 ## Kontrak API
