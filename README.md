@@ -194,7 +194,12 @@ Variable Railway minimal: `NODE_ENV=production`, `JWT_SECRET`, `CORS_ORIGINS`, `
 TiDB Cloud mewajibkan TLS. TLS aktif otomatis untuk host `*.tidbcloud.com` (atau set `DB_SSL=true`);
 TiDB Dedicated juga butuh `DB_SSL_CA`. Tanpa TLS, TiDB menolak koneksi dengan error 1105
 (`ER_UNKNOWN_ERROR` di mysql2). Saat start, error koneksi dicatat lengkap (code, errno, sqlState,
-pesan server) tanpa password. Migrasi di production: `npm run migrate:prod`.
+pesan server) tanpa password.
+
+Migrasi berjalan otomatis sebagai Pre-Deploy Command Railway (`npm run migrate:prod`, lihat
+`railway.json`): hanya migrasi yang belum tercatat di `schema_migrations` yang dijalankan, dan bila
+migrasi gagal deploy dibatalkan sehingga versi lama tetap berjalan. Seluruh migrasi idempoten dan
+sudah diuji di MariaDB dan TiDB v8.5.
 
 ## Keamanan
 

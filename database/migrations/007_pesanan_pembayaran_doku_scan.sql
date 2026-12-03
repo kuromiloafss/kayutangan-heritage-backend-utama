@@ -95,9 +95,18 @@ ALTER TABLE `tiket`
 CREATE UNIQUE INDEX IF NOT EXISTS `uq_tiket_pesanan` ON `tiket` (`pesanan_id`);
 CREATE UNIQUE INDEX IF NOT EXISTS `uq_tiket_qr_token` ON `tiket` (`qr_token`);
 
-ALTER TABLE `tiket`
-  ADD CONSTRAINT `tiket_pesanan_fk`
-  FOREIGN KEY IF NOT EXISTS (`pesanan_id`) REFERENCES `pesanan` (`id`) ON DELETE RESTRICT;
+-- FK dibuat hanya bila belum ada. `FOREIGN KEY IF NOT EXISTS` hanya berlaku di MariaDB
+-- (TiDB menerima sintaksnya tetapi gagal ER_FK_DUP_NAME saat dijalankan ulang),
+-- jadi dicek lewat information_schema agar idempoten di MariaDB, MySQL, dan TiDB.
+SET @ada_fk = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+                WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'tiket'
+                  AND CONSTRAINT_NAME = 'tiket_pesanan_fk' AND CONSTRAINT_TYPE = 'FOREIGN KEY');
+SET @sql_fk = IF(@ada_fk = 0,
+  'ALTER TABLE `tiket` ADD CONSTRAINT `tiket_pesanan_fk` FOREIGN KEY (`pesanan_id`) REFERENCES `pesanan` (`id`) ON DELETE RESTRICT',
+  'DO 0');
+PREPARE stmt_fk FROM @sql_fk;
+EXECUTE stmt_fk;
+DEALLOCATE PREPARE stmt_fk;
 
 -- 6. Riwayat scan (check-in pertama, re-entry, dan scan yang ditolak).
 CREATE TABLE IF NOT EXISTS `tiket_scan` (

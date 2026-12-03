@@ -98,8 +98,12 @@ const SELECT_TIKET = `
     FROM tiket t
     LEFT JOIN users u ON u.id = t.user_id
     LEFT JOIN pesanan p ON p.id = t.pesanan_id
-    LEFT JOIN pembayaran b ON b.id = (
-      SELECT MAX(b2.id) FROM pembayaran b2 WHERE b2.pesanan_id = t.pesanan_id AND b2.status = 'SUCCESS')`;
+    LEFT JOIN (
+      -- Pembayaran SUCCESS terakhir per pesanan. Derived table, bukan subquery di ON
+      -- (TiDB: "ON condition doesn't support subqueries yet").
+      SELECT b2.pesanan_id, MAX(b2.id) AS id FROM pembayaran b2 WHERE b2.status = 'SUCCESS' GROUP BY b2.pesanan_id
+    ) bt ON bt.pesanan_id = t.pesanan_id
+    LEFT JOIN pembayaran b ON b.id = bt.id`;
 
 /** Menerbitkan tiket untuk pesanan (dalam transaksi). UNIQUE(pesanan_id) mencegah tiket ganda. */
 async function issue(conn: DbConnection, data: TiketBaru): Promise<number> {
@@ -125,8 +129,13 @@ async function issue(conn: DbConnection, data: TiketBaru): Promise<number> {
   return result.insertId;
 }
 
+/**
+ * Tiket milik pesanan, dibaca dengan locking read (FOR UPDATE) agar selalu
+ * melihat data commit terbaru. Di TiDB snapshot transaksi diambil sejak awal,
+ * sehingga SELECT biasa tidak melihat tiket yang baru diterbitkan webhook paralel.
+ */
 async function findByPesananId(conn: DbConnection, pesananId: number): Promise<{ id: number; kode_tiket: string } | null> {
-  const rows = await queryWith<{ id: number; kode_tiket: string }[]>(conn, 'SELECT id, kode_tiket FROM tiket WHERE pesanan_id = ?', [
+  const rows = await queryWith<{ id: number; kode_tiket: string }[]>(conn, 'SELECT id, kode_tiket FROM tiket WHERE pesanan_id = ? FOR UPDATE', [
     pesananId,
   ]);
   return rows[0] || null;

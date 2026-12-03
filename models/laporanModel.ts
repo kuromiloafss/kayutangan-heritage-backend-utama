@@ -70,7 +70,8 @@ async function pendapatanHarian(dari: string, sampai: string): Promise<Pendapata
             SUM(total_harga) AS pendapatan, SUM(jumlah_tiket) AS tiket
        FROM tiket
       WHERE status_pembayaran = 'Berhasil' AND DATE(created_at) BETWEEN ? AND ?
-      GROUP BY DATE(created_at)
+      -- Group lewat alias (ekspresi yang sama dengan SELECT) agar lolos ONLY_FULL_GROUP_BY (default TiDB/MySQL).
+      GROUP BY tanggal
       ORDER BY tanggal ASC`,
     [dari, sampai],
   );
